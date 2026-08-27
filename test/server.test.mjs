@@ -114,7 +114,7 @@ test("health and the default local project are available", async () => {
   assert.equal(result.response.status, 200);
   assert.equal(result.body.projects.length, 1);
   assert.equal(result.body.projects[0].id, "local");
-  assert.equal(result.body.projects[0].name, "全局");
+  assert.equal(result.body.projects[0].name, "全域");
   assert.equal(result.body.projects[0].workspacePath, null);
   assert.equal(result.body.projects[0].issueCount, 0);
 });
@@ -673,7 +673,7 @@ test("project and task CRUD flow", async () => {
   assert.equal(created.threadId, "thread-123");
   assert.equal(created.creatorType, "user");
   assert.equal(created.creatorId, "local-user");
-  assert.equal(created.creatorName, "本地用户");
+  assert.equal(created.creatorName, "本機使用者");
   assert.equal(created.creatorAvatarUrl, null);
   assert.deepEqual(created.developmentContext, {
     type: "worktree",
@@ -1268,7 +1268,7 @@ test("issue comments can be created, edited, listed, and deleted", async () => {
   assert.deepEqual(comment.attachments, []);
   assert.equal(comment.authorType, "user");
   assert.equal(comment.authorId, "local-user");
-  assert.equal(comment.authorName, "本地用户");
+  assert.equal(comment.authorName, "本機使用者");
   assert.equal(comment.version, 1);
 
   const listResult = await request(baseUrl, `/api/tasks/${task.id}/comments`);

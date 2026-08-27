@@ -82,11 +82,11 @@ test("the complete issue status set shares one ordered source", () => {
     "done",
     "canceled",
   ]);
-  assert.match(boardColumnSource, /backlog: \{ label: "待立项", tone: "backlog" \}/);
-  assert.match(boardColumnSource, /todo: \{ label: "等待认领", tone: "todo" \}/);
-  assert.match(boardColumnSource, /in_progress: \{ label: "处理中", tone: "progress" \}/);
-  assert.match(boardColumnSource, /in_review: \{ label: "等你确认", tone: "review" \}/);
-  assert.match(boardColumnSource, /blocked: \{ label: "遇到阻碍", tone: "blocked" \}/);
+  assert.match(boardColumnSource, /backlog: \{ label: "待立項", tone: "backlog" \}/);
+  assert.match(boardColumnSource, /todo: \{ label: "等待認領", tone: "todo" \}/);
+  assert.match(boardColumnSource, /in_progress: \{ label: "處理中", tone: "progress" \}/);
+  assert.match(boardColumnSource, /in_review: \{ label: "等待確認", tone: "review" \}/);
+  assert.match(boardColumnSource, /blocked: \{ label: "遇到阻礙", tone: "blocked" \}/);
   assert.match(boardColumnSource, /done: \{ label: "完成", tone: "done" \}/);
   assert.match(boardColumnSource, /canceled: \{ label: "取消", tone: "canceled" \}/);
   assert.doesNotMatch(cardSource, /STATUS_ORDER/);
@@ -129,14 +129,14 @@ test("common issue mutations enter a Linear-style undo queue", () => {
 });
 
 test("issues expose processing conversations without manual binding", () => {
-  assert.match(detailSource, /在新对话打开/);
+  assert.match(detailSource, /在新對話開啟/);
   assert.match(detailSource, /onOpenInThread\(currentTask\)/);
   assert.doesNotMatch(appSource, /detail-thread-button/);
   assert.doesNotMatch(detailSource, /输入对话 ID|解除 Codex 对话绑定|>绑定</);
   assert.doesNotMatch(editorSource, /对话 ID|linkedThreadId/);
   assert.match(detailSource, /currentTask\.threadBinding \|\| currentTask\.legacyLocalThreadId/);
   assert.doesNotMatch(detailSource, /currentTask\.threadIds/);
-  assert.match(detailSource, /<strong>\{text\("查看对话", "View conversation"\)\}<\/strong>/);
+  assert.match(detailSource, /<strong>\{text\("查看對話", "View conversation"\)\}<\/strong>/);
   assert.match(detailSource, /className="conversation-thread-id">\{threadId\}/);
   assert.doesNotMatch(detailSource, /shortThreadId/);
   assert.doesNotMatch(detailSource, /detail-property-label">Codex/);
@@ -171,7 +171,7 @@ test("issue creation and detail share one searchable, creatable label picker", (
   assert.doesNotMatch(detailSource, /标签，以逗号分隔|function saveLabels|labels\.split/);
   assert.match(labelPickerSource, /availableLabels\.filter/);
   assert.match(labelPickerSource, /selectedLabels\.includes\(label\)/);
-  assert.match(labelPickerSource, /text\(`创建 “\$\{normalizedSearch\}”`, `Create “\$\{normalizedSearch\}”`\)/);
+  assert.match(labelPickerSource, /text\(`建立 “\$\{normalizedSearch\}”`, `Create “\$\{normalizedSearch\}”`\)/);
   assert.match(labelPickerSource, /labelPresentation\(normalizedSearch, language\)\.color/);
   assert.match(labelPickerSource, /aria-multiselectable="true"/);
   assert.match(styles, /\.detail-label-picker \.label-popover/);

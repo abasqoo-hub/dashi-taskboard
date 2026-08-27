@@ -8,6 +8,12 @@ import { DEFAULT_LABEL_NAMES, JIRA_PROJECT_ID } from "../shared/domain.mjs";
 const DEFAULT_PROJECT_LABELS_JSON = JSON.stringify(DEFAULT_LABEL_NAMES);
 const TASK_TREE_MAX_NODES = 1_000;
 
+function displaySystemText(value) {
+  if (value === "本地用户") return "本機使用者";
+  if (value === "全局") return "全域";
+  return value;
+}
+
 export class ApiError extends Error {
   constructor(status, code, message, details) {
     super(message);
@@ -27,7 +33,7 @@ function commentConversationTitle(body) {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find(Boolean);
-  if (!firstLine) return "评论";
+  if (!firstLine) return "留言";
   const compact = firstLine.replace(/\s+/g, " ");
   return compact.length > 80 ? `${compact.slice(0, 77)}…` : compact;
 }
@@ -102,7 +108,7 @@ function attachTaskActivity(task, comments, activities, previewImage = null) {
   addParticipant({
     type: task.creatorType,
     id: task.creatorId,
-    name: task.creatorName,
+    name: displaySystemText(task.creatorName),
     avatarUrl: task.creatorAvatarUrl,
   });
   addParticipant(task.assignee);
@@ -110,7 +116,7 @@ function attachTaskActivity(task, comments, activities, previewImage = null) {
     addParticipant({
       type: comment.author_type,
       id: comment.author_id,
-      name: comment.author_name,
+      name: displaySystemText(comment.author_name),
       avatarUrl: comment.author_avatar_url,
     });
   }
@@ -118,7 +124,7 @@ function attachTaskActivity(task, comments, activities, previewImage = null) {
     addParticipant({
       type: activity.actor_type,
       id: activity.actor_id,
-      name: activity.actor_name,
+      name: displaySystemText(activity.actor_name),
       avatarUrl: activity.actor_avatar_url,
     });
   }
@@ -180,7 +186,7 @@ function taskActivityFromRow(row) {
     taskId: row.task_id,
     actorType: row.actor_type,
     actorId: row.actor_id,
-    actorName: row.actor_name,
+    actorName: displaySystemText(row.actor_name),
     actorAvatarUrl: row.actor_avatar_url,
     changes: JSON.parse(row.changes),
     createdAt: row.created_at,
@@ -246,12 +252,12 @@ function taskFromRow(row) {
     legacyLocalThreadId: legacyLocalThreadIdFromRow(row),
     creatorType: row.creator_type,
     creatorId: row.creator_id,
-    creatorName: row.creator_name,
+    creatorName: displaySystemText(row.creator_name),
     creatorAvatarUrl: row.creator_avatar_url,
     assignee: {
       type: row.assignee_type,
       id: row.assignee_id,
-      name: row.assignee_name,
+      name: displaySystemText(row.assignee_name),
       avatarUrl: row.assignee_avatar_url,
     },
     developmentContext,
@@ -283,7 +289,7 @@ function taskRelationSummaryFromRow(row) {
     assignee: {
       type: row.assignee_type,
       id: row.assignee_id,
-      name: row.assignee_name,
+      name: displaySystemText(row.assignee_name),
       avatarUrl: row.assignee_avatar_url,
     },
     archivedAt: row.archived_at,
@@ -316,7 +322,7 @@ function commentFromRow(row) {
     legacyLocalThreadId: legacyLocalThreadIdFromRow(row),
     authorType: row.author_type,
     authorId: row.author_id,
-    authorName: row.author_name,
+    authorName: displaySystemText(row.author_name),
     authorAvatarUrl: row.author_avatar_url,
     attachments: [],
     version: row.version,
@@ -345,7 +351,7 @@ function attachmentFromRow(row) {
 function projectFromRow(row) {
   return {
     id: row.id,
-    name: row.name,
+    name: row.id === "local" ? displaySystemText(row.name) : row.name,
     workspacePath: row.workspace_path,
     source: row.id === JIRA_PROJECT_ID ? "jira" : "local",
     labels: JSON.parse(row.labels),

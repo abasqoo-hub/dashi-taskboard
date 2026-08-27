@@ -10,6 +10,8 @@ const source = (await readFile(sourceUrl, "utf8")).replaceAll("\r\n", "\n");
 const webStyles = await readFile(new URL("../web/src/styles.css", import.meta.url), "utf8");
 const webApp = await readFile(new URL("../web/src/App.tsx", import.meta.url), "utf8");
 const embeddedHost = await readFile(new URL("../web/src/embeddedHost.mjs", import.meta.url), "utf8");
+const workbuddySource = (await readFile(new URL("../inject/workbuddy-taskboard.user.js", import.meta.url), "utf8"))
+  .replaceAll("\r\n", "\n");
 
 test("injection is an idempotent IIFE guarded by its current source hash", () => {
   assert.match(source, /^\(\(\) => \{/);
@@ -36,7 +38,7 @@ test("embedded page uses the launcher URL inside an opaque sandbox", () => {
 });
 
 test("entry clones the native Plugins row and the page covers the complete Codex workspace", () => {
-  assert.match(source, /const PLUGIN_LABELS = \["插件", "plugins"\]/);
+  assert.match(source, /const PLUGIN_LABELS = \["插件", "外掛", "外掛程式", "plugins"\]/);
   assert.match(source, /if \(plugin\?\.parentElement\) return plugin;/);
   assert.match(source, /return directButtons\.length >= 3/);
   assert.match(source, /const button = reference\.cloneNode\(true\)/);
@@ -51,6 +53,17 @@ test("entry clones the native Plugins row and the page covers the complete Codex
   assert.doesNotMatch(source, /codex-taskboard-overlay/);
   assert.doesNotMatch(source, /codex-taskboard-toolbar/);
   assert.doesNotMatch(source, /aria-modal/);
+});
+
+test("host injectors preserve native aliases while emitting Taiwan labels", () => {
+  assert.match(source, /hostText\("開啟任務面板", "Open Taskboard"\)/);
+  assert.match(source, /"项目"/);
+  assert.match(source, /"專案"/);
+  assert.match(source, /"对话"/);
+  assert.match(source, /"對話"/);
+  assert.match(workbuddySource, /const NATIVE_AUTOMATION_LABELS = \["自动化", "自動化"\]/);
+  assert.match(workbuddySource, /const TASKBOARD_LABEL = "任務面板"/);
+  assert.match(workbuddySource, /replace\(\/自动化\|自動化\//);
 });
 
 test("opening Taskboard suppresses native selection and contextual header until close", () => {
