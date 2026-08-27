@@ -19,8 +19,17 @@ interface AutomationOptions {
   reasoningEffort: string;
 }
 
+type EffectiveWorkerProfileSource = "worker-reported" | "fallback";
+
+interface EffectiveWorkerProfile {
+  model: string;
+  reasoningEffort: string;
+  source: EffectiveWorkerProfileSource;
+}
+
 interface AutomationState extends AutomationOptions {
   status: AutomationStatus;
+  effectiveWorkerProfile?: EffectiveWorkerProfile;
   quota?: {
     state: AutomationQuotaState;
     checkedAt: number;
@@ -230,6 +239,12 @@ export function ProjectAutomationMenu({
           )}
         </div>
       )}
+      <div className="project-automation-profile" data-profile-kind="project-preset">
+        <div className="project-automation-profile-heading">
+          <strong>{text("專案自動化預設", "Project automation preset")}</strong>
+          <span>{text("僅套用到新的未繫結議題", "Future unbound tasks only")}</span>
+        </div>
+      </div>
       <div className="project-automation-field">
         <span>{text("間隔", "Interval")}</span>
         <TaskPropertyPicker
@@ -304,6 +319,30 @@ export function ProjectAutomationMenu({
           </div>
         </>
       )}
+      <div className="project-automation-profile" data-profile-kind="effective-worker">
+        <div className="project-automation-profile-heading">
+          <strong>{text("有效 worker 設定", "Effective worker profile")}</strong>
+          {automation?.effectiveWorkerProfile?.source === "fallback" && (
+            <span>{text("回退", "Fallback")}</span>
+          )}
+          {automation?.effectiveWorkerProfile?.source === "worker-reported" && (
+            <span>{text("worker 回報", "Worker reported")}</span>
+          )}
+        </div>
+        {automation?.effectiveWorkerProfile ? (
+          <div className="project-automation-profile-values">
+            <span>{automation.effectiveWorkerProfile.model}</span>
+            <span>{automation.effectiveWorkerProfile.reasoningEffort}</span>
+          </div>
+        ) : (
+          <p className="project-automation-note">
+            {text(
+              "尚未取得 worker 或 runtime 回報；專案預設不代表 worker 的實際設定。",
+              "Not reported by the worker or runtime; the project preset is not proof of the effective worker profile.",
+            )}
+          </p>
+        )}
+      </div>
       {unavailableReason && <p className="project-automation-note">{unavailableReason}</p>}
       {error && error !== unavailableReason && <p className="project-automation-error" role="alert">{error}</p>}
     </div>,

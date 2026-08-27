@@ -177,6 +177,19 @@ test("automation changes submit immediately with model-specific effort normaliza
   assert.doesNotMatch(styles, /\.project-automation-actions/);
 });
 
+test("automation settings distinguish the project preset from worker evidence", () => {
+  assert.match(menuSource, /data-profile-kind="project-preset"/);
+  assert.match(menuSource, /專案自動化預設/);
+  assert.match(menuSource, /Future unbound tasks only/);
+  assert.match(menuSource, /data-profile-kind="effective-worker"/);
+  assert.match(menuSource, /Effective worker profile/);
+  assert.match(menuSource, /Not reported by the worker or runtime/);
+  assert.match(menuSource, /the project preset is not proof of the effective worker profile/);
+  assert.match(appSource, /effectiveWorkerProfile/);
+  assert.match(appSource, /candidate\.source === "worker-reported" \|\| candidate\.source === "fallback"/);
+  assert.match(appSource, /JSON\.stringify\(current\[projectId\]\?\.effectiveWorkerProfile\)/);
+});
+
 test("pending completion reconciles the optimistic draft to confirmed host state", () => {
   assert.match(menuSource, /const wasPendingRef = useRef\(pending\)/);
   assert.match(
@@ -198,12 +211,12 @@ test("opening settings and changing projects reconcile with the host list", () =
   );
   assert.match(
     reconcileSource,
-    /sendAutomationRequest\(\s*"list",\s*options,\s*automationRequestContext,\s*stored\?\.automationId,\s*\)/,
+    /sendAutomationRequest\(\s*"list",\s*options,\s*automationRequestContext,\s*stored\?\.automationId,\s*stored\?\.effectiveWorkerProfile,\s*\)/,
   );
   assert.doesNotMatch(reconcileSource, /"apply-policy"/);
   assert.match(
     drainSource,
-    /sendAutomationRequest\(\s*"apply-policy",\s*queuedSave\.options,\s*queuedSave\.context,\s*previousRecord\?\.automationId,\s*\)/,
+    /sendAutomationRequest\(\s*"apply-policy",\s*queuedSave\.options,\s*queuedSave\.context,\s*previousRecord\?\.automationId,\s*previousRecord\?\.effectiveWorkerProfile,\s*\)/,
   );
   assert.match(appSource, /const policy = isAutomationHostPolicy\(response\.policy\) \? response\.policy : null/);
   assert.match(appSource, /typeof value\.codexProjectId === "string"/);

@@ -126,6 +126,7 @@ test("persisted automation policies retain remote project identity", () => {
   assert.match(storedPolicySource, /codexProjectKind: request\.codexProjectKind/);
   assert.match(storedPolicySource, /codexHostId: request\.codexHostId/);
   assert.match(storedPolicySource, /remoteProjects: request\.remoteProjects/);
+  assert.match(storedPolicySource, /effectiveWorkerProfile: request\.effectiveWorkerProfile/);
 });
 
 test("automation list rebuilds a stored policy on the incoming project identity", async () => {

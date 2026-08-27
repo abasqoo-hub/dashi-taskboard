@@ -1197,6 +1197,9 @@ function storedAutomationPolicy(request) {
     intervalMinutes: request.intervalMinutes,
     model: request.model,
     reasoningEffort: request.reasoningEffort,
+    ...(request.effectiveWorkerProfile
+      ? { effectiveWorkerProfile: request.effectiveWorkerProfile }
+      : {}),
   };
 }
 
@@ -1395,6 +1398,9 @@ async function reconcileStoredAutomationPolicy(request, rpc) {
       intervalMinutes: record.request.intervalMinutes,
       model: record.request.model,
       reasoningEffort: record.request.reasoningEffort,
+      ...(record.request.effectiveWorkerProfile
+        ? { effectiveWorkerProfile: record.request.effectiveWorkerProfile }
+        : {}),
     }, rpc);
   }
   const result = await enqueueQuotaPolicyMutation(record, rpc);

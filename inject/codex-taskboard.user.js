@@ -1147,6 +1147,9 @@
       intervalMinutes: payload.intervalMinutes,
       model: payload.model,
       reasoningEffort: payload.reasoningEffort,
+      ...(payload.effectiveWorkerProfile === undefined
+        ? {}
+        : { effectiveWorkerProfile: payload.effectiveWorkerProfile }),
     };
   }
 

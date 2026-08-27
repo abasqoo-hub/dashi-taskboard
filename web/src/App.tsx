@@ -207,6 +207,13 @@ interface UndoNotice {
 type ProjectAutomationStatus = "ACTIVE" | "PAUSED";
 type AutomationQuotaState = "available" | "blocked" | "unknown" | "unavailable";
 type AutomationIntervalMinutes = 5 | 10 | 15 | 30 | 60;
+type EffectiveWorkerProfileSource = "worker-reported" | "fallback";
+
+interface EffectiveWorkerProfile {
+  model: string;
+  reasoningEffort: string;
+  source: EffectiveWorkerProfileSource;
+}
 
 interface AutomationQuotaStatus {
   state: AutomationQuotaState;
@@ -228,6 +235,7 @@ interface ProjectAutomationRecord {
   intervalMinutes: AutomationIntervalMinutes;
   model: string;
   reasoningEffort: string;
+  effectiveWorkerProfile?: EffectiveWorkerProfile;
 }
 
 type ProjectAutomationOptions = Pick<
@@ -260,6 +268,7 @@ interface AutomationHostItem {
   model: string;
   reasoningEffort: string;
   rrule: string;
+  effectiveWorkerProfile?: EffectiveWorkerProfile;
 }
 
 interface AutomationHostResponse {
@@ -279,6 +288,7 @@ interface AutomationHostResponse {
     intervalMinutes: AutomationIntervalMinutes;
     model: string;
     reasoningEffort: string;
+    effectiveWorkerProfile?: EffectiveWorkerProfile;
   };
   error?: string;
 }
@@ -442,6 +452,9 @@ function readProjectAutomations(): ProjectAutomations {
         || typeof quotaAware !== "boolean"
       ) continue;
       const quota = isAutomationQuotaStatus(candidate.quota) ? candidate.quota : undefined;
+      const effectiveWorkerProfile = isEffectiveWorkerProfile(candidate.effectiveWorkerProfile)
+        ? candidate.effectiveWorkerProfile
+        : undefined;
       result[projectId] = {
         automationId: candidate.automationId,
         codexProjectId: candidate.codexProjectId,
@@ -455,6 +468,7 @@ function readProjectAutomations(): ProjectAutomations {
         intervalMinutes: candidate.intervalMinutes ?? 5,
         model,
         reasoningEffort,
+        ...(effectiveWorkerProfile ? { effectiveWorkerProfile } : {}),
       };
     }
     return result;
@@ -477,6 +491,18 @@ function isAutomationQuotaStatus(value: unknown): value is AutomationQuotaStatus
   );
 }
 
+function isEffectiveWorkerProfile(value: unknown): value is EffectiveWorkerProfile {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const candidate = value as Partial<EffectiveWorkerProfile>;
+  return (
+    typeof candidate.model === "string"
+    && Boolean(candidate.model.trim())
+    && typeof candidate.reasoningEffort === "string"
+    && Boolean(candidate.reasoningEffort.trim())
+    && (candidate.source === "worker-reported" || candidate.source === "fallback")
+  );
+}
+
 function isAutomationHostPolicy(
   value: AutomationHostResponse["policy"] | undefined,
 ): value is NonNullable<AutomationHostResponse["policy"]> {
@@ -493,7 +519,9 @@ function isAutomationHostPolicy(
     && typeof value.model === "string"
     && Boolean(value.model.trim())
     && typeof value.reasoningEffort === "string"
-    && Boolean(value.reasoningEffort.trim()),
+    && Boolean(value.reasoningEffort.trim())
+    && (value.effectiveWorkerProfile === undefined
+      || isEffectiveWorkerProfile(value.effectiveWorkerProfile)),
   );
 }
 
@@ -518,6 +546,8 @@ function isAutomationHostItem(value: unknown): value is AutomationHostItem {
     && Boolean(item.reasoningEffort.trim())
     && typeof item.rrule === "string"
     && intervalMinutesFromRrule(item.rrule) !== null
+    && (item.effectiveWorkerProfile === undefined
+      || isEffectiveWorkerProfile(item.effectiveWorkerProfile))
   );
 }
 
@@ -1219,6 +1249,8 @@ export function App() {
         && current[projectId]?.intervalMinutes === record.intervalMinutes
         && current[projectId]?.model === record.model
         && current[projectId]?.reasoningEffort === record.reasoningEffort
+        && JSON.stringify(current[projectId]?.effectiveWorkerProfile)
+          === JSON.stringify(record.effectiveWorkerProfile)
       ) {
         return current;
       }
@@ -1236,6 +1268,7 @@ export function App() {
     options: ProjectAutomationOptions,
     context: AutomationRequestContext,
     automationId?: string,
+    effectiveWorkerProfile?: EffectiveWorkerProfile,
   ) => {
     const requestId = window.crypto.randomUUID();
     const response = new Promise<AutomationHostResponse>((resolve, reject) => {
@@ -1267,6 +1300,7 @@ export function App() {
         intervalMinutes: options.intervalMinutes,
         model: options.model,
         reasoningEffort: options.reasoningEffort,
+        ...(effectiveWorkerProfile ? { effectiveWorkerProfile } : {}),
       },
     });
     return response;
@@ -1292,6 +1326,7 @@ export function App() {
           queuedSave.options,
           queuedSave.context,
           previousRecord?.automationId,
+          previousRecord?.effectiveWorkerProfile,
         );
         const item = isAutomationHostItem(response.item) ? response.item : undefined;
         const policy = isAutomationHostPolicy(response.policy) ? response.policy : null;
@@ -1314,6 +1349,11 @@ export function App() {
           intervalMinutes: policy.intervalMinutes,
           model: policy.model,
           reasoningEffort: policy.reasoningEffort,
+          ...(policy.effectiveWorkerProfile
+            ? { effectiveWorkerProfile: policy.effectiveWorkerProfile }
+            : previousRecord?.effectiveWorkerProfile
+              ? { effectiveWorkerProfile: previousRecord.effectiveWorkerProfile }
+              : {}),
         });
       } catch (error) {
         writeProjectAutomation(queuedSave.projectId, previousRecord);
@@ -1361,6 +1401,7 @@ export function App() {
         options,
         automationRequestContext,
         stored?.automationId,
+        stored?.effectiveWorkerProfile,
       );
       const items = Array.isArray(response.items)
         ? response.items.filter(isAutomationHostItem)
@@ -1385,6 +1426,12 @@ export function App() {
           intervalMinutes: policy.intervalMinutes,
           model: policy.model,
           reasoningEffort: policy.reasoningEffort,
+          ...(item?.effectiveWorkerProfile ?? policy.effectiveWorkerProfile
+            ? {
+                effectiveWorkerProfile: item?.effectiveWorkerProfile
+                  ?? policy.effectiveWorkerProfile,
+              }
+            : {}),
         });
         return;
       }
@@ -1432,6 +1479,13 @@ export function App() {
         intervalMinutes,
         model: policy?.model ?? item.model,
         reasoningEffort: policy?.reasoningEffort ?? item.reasoningEffort,
+        ...(item.effectiveWorkerProfile ?? policy?.effectiveWorkerProfile ?? stored.effectiveWorkerProfile
+          ? {
+              effectiveWorkerProfile: item.effectiveWorkerProfile
+                ?? policy?.effectiveWorkerProfile
+                ?? stored.effectiveWorkerProfile,
+            }
+          : {}),
       });
     } catch (error) {
       setAutomationError(error instanceof Error

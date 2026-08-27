@@ -4,11 +4,13 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  buildTaskboardWorkerCreateOptions,
   buildTaskboardAutomationName,
   buildTaskboardAutomationPrompt,
   buildTaskboardAutomationSpec,
   parseTaskboardAutomationHostRequest,
   reconcileTaskboardAutomation,
+  resolveTaskboardWorkerProfile,
   taskboardAutomationPolicyOperation,
 } from "../shared/taskboard-automation.mjs";
 
@@ -96,6 +98,32 @@ test("the automation host request accepts catalog-provided project automation op
       reasoningEffort: "xhigh",
     },
   );
+  assert.deepEqual(
+    parseTaskboardAutomationHostRequest({
+      ...baseRequest,
+      effectiveWorkerProfile: {
+        model: "gpt-5.6-luna",
+        reasoningEffort: "xhigh",
+        source: "worker-reported",
+      },
+    })?.effectiveWorkerProfile,
+    {
+      model: "gpt-5.6-luna",
+      reasoningEffort: "xhigh",
+      source: "worker-reported",
+    },
+  );
+  assert.equal(
+    parseTaskboardAutomationHostRequest({
+      ...baseRequest,
+      effectiveWorkerProfile: {
+        model: "gpt-5.6-luna",
+        reasoningEffort: "xhigh",
+        source: "project-preset",
+      },
+    }),
+    null,
+  );
   assert.equal(
     parseTaskboardAutomationHostRequest({ ...baseRequest, reasoningEffort: "xhigh" })?.reasoningEffort,
     "xhigh",
@@ -166,6 +194,107 @@ test("the stable name and generated prompt are project-scoped and encode the cla
   assert.match(prompt, /Never omit binding, downgrade a complete binding to legacy local/);
   assert.doesNotMatch(prompt, /automation_update/);
   assert.match(prompt, /Taskboard host will pause this automation/);
+  assert.match(prompt, /PROJECT AUTOMATION PRESET/);
+  assert.match(prompt, /Codex create_thread exactly once with model="gpt-5\.5" and thinking="high"/);
+  assert.match(prompt, /existing complete binding or rework[\s\S]*omit model and thinking/);
+  assert.match(prompt, /project preset change applies only to future unbound issues/);
+  assert.match(prompt, /PROFILE_SOURCE=fallback/);
+  assert.match(prompt, /EFFECTIVE_WORKER_PROFILE=UNVERIFIED/);
+});
+
+test("new unbound tasks inherit the project model and reasoning together", () => {
+  const profile = resolveTaskboardWorkerProfile({
+    projectPreset: { model: "Luna", reasoningEffort: "xhigh" },
+    fallbackProfile: { model: "gpt-5.4", reasoningEffort: "medium" },
+  });
+  assert.deepEqual(profile, {
+    model: "Luna",
+    reasoningEffort: "xhigh",
+    source: "project-preset",
+    inherited: true,
+    verified: false,
+  });
+  assert.deepEqual(buildTaskboardWorkerCreateOptions(profile), {
+    model: "Luna",
+    thinking: "xhigh",
+  });
+});
+
+test("existing bound tasks preserve the effective worker profile after a preset change", () => {
+  assert.deepEqual(resolveTaskboardWorkerProfile({
+    projectPreset: { model: "New-model", reasoningEffort: "medium" },
+    existingWorkerProfile: { model: "Luna", reasoningEffort: "xhigh" },
+    hasExistingThreadBinding: true,
+  }), {
+    model: "Luna",
+    reasoningEffort: "xhigh",
+    source: "existing-worker",
+    inherited: false,
+    verified: true,
+  });
+});
+
+test("new tasks after a project preset change use the new preset", () => {
+  const profile = resolveTaskboardWorkerProfile({
+    projectPreset: { model: "New-model", reasoningEffort: "low" },
+    existingWorkerProfile: { model: "Old-model", reasoningEffort: "high" },
+  });
+  assert.equal(profile.model, "New-model");
+  assert.equal(profile.reasoningEffort, "low");
+  assert.equal(profile.source, "project-preset");
+  assert.deepEqual(buildTaskboardWorkerCreateOptions(profile), {
+    model: "New-model",
+    thinking: "low",
+  });
+});
+
+test("blocked-to-todo rework reuses the bound thread profile", () => {
+  const profile = resolveTaskboardWorkerProfile({
+    projectPreset: { model: "Changed-model", reasoningEffort: "medium" },
+    existingWorkerProfile: { model: "Luna", reasoningEffort: "xhigh" },
+    hasExistingThreadBinding: true,
+  });
+  assert.equal(profile.source, "existing-worker");
+  assert.equal(profile.model, "Luna");
+  assert.equal(profile.reasoningEffort, "xhigh");
+  assert.equal(buildTaskboardWorkerCreateOptions(profile), null);
+});
+
+test("an explicit project reasoning preset never falls back to medium", () => {
+  const profile = resolveTaskboardWorkerProfile({
+    projectPreset: { model: "Luna", reasoningEffort: "xhigh" },
+    fallbackProfile: { model: "Luna", reasoningEffort: "medium" },
+  });
+  assert.equal(profile.reasoningEffort, "xhigh");
+  assert.notEqual(buildTaskboardWorkerCreateOptions(profile)?.thinking, "medium");
+});
+
+test("missing or invalid presets use an observable non-inherited fallback", () => {
+  const profile = resolveTaskboardWorkerProfile({
+    projectPreset: { model: "", reasoningEffort: "invalid" },
+    fallbackProfile: { model: "Codex fallback", reasoningEffort: "medium" },
+  });
+  assert.deepEqual(profile, {
+    model: "Codex fallback",
+    reasoningEffort: "medium",
+    source: "fallback",
+    inherited: false,
+    verified: false,
+  });
+  assert.deepEqual(buildTaskboardWorkerCreateOptions(profile), {
+    model: "Codex fallback",
+    thinking: "medium",
+  });
+  assert.deepEqual(resolveTaskboardWorkerProfile({
+    projectPreset: null,
+    fallbackProfile: null,
+  }), {
+    model: null,
+    reasoningEffort: null,
+    source: "unverified",
+    inherited: false,
+    verified: false,
+  });
 });
 
 test("the remote automation prompt keeps taskctl local and delegates work to the SSH project", () => {
@@ -243,7 +372,12 @@ test("the generated cron spec uses the selected whitelisted local Codex options"
     reasoningEffort: "medium",
   }), {
     ...buildTaskboardAutomationSpec(baseRequest),
-    prompt: buildTaskboardAutomationPrompt({ ...baseRequest, intervalMinutes: 30 }),
+    prompt: buildTaskboardAutomationPrompt({
+      ...baseRequest,
+      intervalMinutes: 30,
+      model: "gpt-5.4",
+      reasoningEffort: "medium",
+    }),
     model: "gpt-5.4",
     reasoningEffort: "medium",
     rrule: "RRULE:FREQ=MINUTELY;INTERVAL=30",

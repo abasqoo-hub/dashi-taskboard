@@ -24,7 +24,10 @@ const HOST_REQUEST_FIELDS = new Set([
   "intervalMinutes",
   "model",
   "reasoningEffort",
+  "effectiveWorkerProfile",
 ]);
+
+const EFFECTIVE_WORKER_PROFILE_SOURCES = new Set(["worker-reported", "fallback"]);
 
 export function parseTaskboardAutomationHostRequest(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -64,6 +67,10 @@ export function parseTaskboardAutomationHostRequest(value) {
   if (!INTERVAL_MINUTES.has(value.intervalMinutes)) return null;
   if (!validText(value.model, 256) || !validText(value.reasoningEffort, 100)) return null;
   if (value.automationId !== undefined && !validText(value.automationId, 256)) return null;
+  const effectiveWorkerProfile = value.effectiveWorkerProfile === undefined
+    ? undefined
+    : parseEffectiveWorkerProfile(value.effectiveWorkerProfile);
+  if (value.effectiveWorkerProfile !== undefined && !effectiveWorkerProfile) return null;
   if (typeof value.enabledByUser !== "boolean" || typeof value.quotaAware !== "boolean") return null;
 
   return {
@@ -85,6 +92,65 @@ export function parseTaskboardAutomationHostRequest(value) {
     intervalMinutes: value.intervalMinutes,
     model: value.model,
     reasoningEffort: value.reasoningEffort,
+    ...(effectiveWorkerProfile ? { effectiveWorkerProfile } : {}),
+  };
+}
+
+export function resolveTaskboardWorkerProfile({
+  projectPreset,
+  existingWorkerProfile,
+  fallbackProfile,
+  hasExistingThreadBinding = false,
+}) {
+  if (hasExistingThreadBinding) {
+    return validWorkerProfile(existingWorkerProfile)
+      ? {
+          ...existingWorkerProfile,
+          source: "existing-worker",
+          inherited: false,
+          verified: true,
+        }
+      : {
+          model: null,
+          reasoningEffort: null,
+          source: "unverified",
+          inherited: false,
+          verified: false,
+        };
+  }
+  if (validWorkerProfile(projectPreset)) {
+    return {
+      ...projectPreset,
+      source: "project-preset",
+      inherited: true,
+      verified: false,
+    };
+  }
+  if (validWorkerProfile(fallbackProfile)) {
+    return {
+      ...fallbackProfile,
+      source: "fallback",
+      inherited: false,
+      verified: false,
+    };
+  }
+  return {
+    model: null,
+    reasoningEffort: null,
+    source: "unverified",
+    inherited: false,
+    verified: false,
+  };
+}
+
+export function buildTaskboardWorkerCreateOptions(profile) {
+  if (!profile || (profile.source !== "project-preset" && profile.source !== "fallback")) {
+    return null;
+  }
+  if (!validWorkerProfile(profile)) return null;
+  return {
+    model: profile.model,
+    thinking: profile.reasoningEffort,
   };
 }
 
@@ -96,6 +162,23 @@ export function buildTaskboardAutomationPrompt(request) {
   const taskctlCommand = buildTaskctlCommand(request);
   const remoteProject = request.codexProjectKind === "remote";
   const remoteProjects = request.remoteProjects ?? [];
+  const workerProfile = resolveTaskboardWorkerProfile({
+    projectPreset: {
+      model: request.model,
+      reasoningEffort: request.reasoningEffort,
+    },
+  });
+  const workerCreateOptions = buildTaskboardWorkerCreateOptions(workerProfile);
+  const workerCreateInstruction = workerCreateOptions
+    ? `call Codex create_thread exactly once with model=${JSON.stringify(workerCreateOptions.model)} and thinking=${JSON.stringify(workerCreateOptions.thinking)}. Do not omit either option and do not rely on the create_thread default.`
+    : "use the established Codex default create_thread options and record PROFILE_SOURCE=fallback; do not claim inheritance";
+  const profileInstructions = [
+    `MODEL / REASONING INHERITANCE CONTRACT: The PROJECT AUTOMATION PRESET for this run is model=${JSON.stringify(request.model)} and reasoning=${JSON.stringify(request.reasoningEffort)}. This project preset is not proof of an effective worker profile. For every new unbound issue, create at most one worker thread and ${workerCreateInstruction} Record the EFFECTIVE WORKER PROFILE separately from the worker/runtime response; never report the project preset as worker evidence.`,
+    "For an existing complete binding or rework, reuse the saved thread and preserve its effective model and reasoning. Use only send_message_to_thread with the saved threadId and hostId; omit model and thinking, and never create a replacement thread.",
+    "A project preset change applies only to future unbound issues. It must not rewrite an existing task binding, worker thread, model, or reasoning level. A new task created after the change uses the current preset values.",
+    "If a preset is missing or invalid, use the established Codex fallback path and record PROFILE_SOURCE=fallback. Fallback values are not inherited preset evidence; make the fallback visible in the result. Never silently replace an explicit reasoning preset with medium.",
+    "When a worker profile is reported, distinguish PROJECT_AUTOMATION_PRESET from EFFECTIVE_WORKER_PROFILE in the Taskboard evidence. If no worker/runtime profile is returned, report EFFECTIVE_WORKER_PROFILE=UNVERIFIED rather than inferring it.",
+  ];
   const executionInstructions = remoteProject
     ? [
         `This automation runs only as a local Taskboard controller; implementation must be delegated to a Codex SSH remote project. The imported project's base identity is projectId=${JSON.stringify(request.codexProjectId)}, hostId=${JSON.stringify(request.codexHostId)}, workspacePath=${JSON.stringify(request.workspacePath)}. Exact remote-project mappings currently available on the same saved host are ${JSON.stringify(remoteProjects)}. Do not modify project files in this local automation session.`,
@@ -126,6 +209,7 @@ export function buildTaskboardAutomationPrompt(request) {
     `[$manage-taskboard](${request.skillPath}) e-taskboard checks the Taskboard project “${request.projectName}” every ${request.intervalMinutes} minutes (project ID: ${request.taskboardProjectId}; project directory: ${request.workspacePath}).`,
     `Use the complete command prefix ${taskctlCommand} for every taskctl operation in this run. Do not use taskctl from PATH.`,
     `At the start, run ${taskctlCommand} issue list --project ${request.taskboardProjectId} --status todo --json. If there is no todo, end immediately; the Taskboard host will pause this automation. Do not create or open a new task session.`,
+    ...profileInstructions,
     ...executionInstructions,
     `After processing or handing off an issue, run ${taskctlCommand} issue list --project ${request.taskboardProjectId} --status todo --json` + ". If there is no todo, end immediately; the Taskboard host will pause this automation and prevent a later empty session from being created.",
   ].join("\n");
@@ -231,12 +315,37 @@ function sanitizeAutomation(item) {
     model: item.model,
     reasoningEffort: item.reasoningEffort,
     rrule: item.rrule,
+    ...(parseEffectiveWorkerProfile(item.effectiveWorkerProfile)
+      ? { effectiveWorkerProfile: parseEffectiveWorkerProfile(item.effectiveWorkerProfile) }
+      : {}),
     ...(
       item.nextRunAt === null || Number.isFinite(item.nextRunAt)
         ? { nextRunAt: item.nextRunAt }
         : {}
     ),
   };
+}
+
+function parseEffectiveWorkerProfile(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const allowedFields = new Set(["model", "reasoningEffort", "source"]);
+  if (Object.keys(value).some((field) => !allowedFields.has(field))) return null;
+  if (!validWorkerProfile(value) || !EFFECTIVE_WORKER_PROFILE_SOURCES.has(value.source)) return null;
+  return {
+    model: value.model,
+    reasoningEffort: value.reasoningEffort,
+    source: value.source,
+  };
+}
+
+function validWorkerProfile(value) {
+  return Boolean(
+    value
+    && typeof value === "object"
+    && !Array.isArray(value)
+    && validText(value.model, 256)
+    && validText(value.reasoningEffort, 100),
+  );
 }
 
 function validRrule(value) {

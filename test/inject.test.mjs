@@ -241,6 +241,11 @@ test("complete App automation payloads cross the injected forwarder into the cur
     intervalMinutes: 10,
     model: "gpt-5.6-sol",
     reasoningEffort: "ultra",
+    effectiveWorkerProfile: {
+      model: "gpt-5.6-sol",
+      reasoningEffort: "ultra",
+      source: "worker-reported",
+    },
     enabledByUser: true,
     quotaAware: false,
   };
