@@ -34,6 +34,22 @@ test("the resident injector authenticates its launcher-managed Taskboard service
   assert.match(runtimeSource, /request\.frameCapability/);
 });
 
+test("cold-start watcher reattaches without a manual open signal and keeps loopback transport", () => {
+  assert.match(source, /let idleAfterNormalExit = false/);
+  assert.match(source, /const tryReattachAfterCodexRestart = async \(\)/);
+  assert.match(source, /if \(options\.cdpPipe\) return startManagedCodex\(\)/);
+  assert.match(source, /selectCodexRecoveryAction/);
+  assert.match(source, /allowRelaunchWithoutDebugging: options\.launch/);
+  assert.match(source, /if \(action\.action === "relaunch"\)/);
+  assert.match(source, /await stopCodexProcess\(action\.process\)/);
+  assert.match(source, /if \(reopenTaskboardAfterCodexRestart\) openRequestGeneration \+= 1/);
+  assert.match(source, /Codex restarted; waiting to reattach the Taskboard sidebar/);
+  assert.match(source, /codexTargets\(port\)/);
+  assert.match(source, /validatedLoopbackCdpWebSocketUrl/);
+  assert.match(source, /const taskboardOrigin = `http:\/\/127\.0\.0\.1:\$\{resolvePort\(\)\}`/);
+  assert.doesNotMatch(source, /open Codex Taskboard again to restart it/);
+});
+
 test("the CDP bridge accepts service ensure and native task conversation start actions", () => {
   assert.match(source, /const hostBindingName = "__codexTaskboardHostV1"/);
   assert.match(runtimeSource, /request\.action === "ensure"/);

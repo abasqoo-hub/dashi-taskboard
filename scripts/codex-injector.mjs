@@ -23,6 +23,7 @@ import {
   handleHostBindingPayload,
   reconcileInjectionRuntime,
   restartResidentInjector,
+  selectCodexRecoveryAction,
 } from "./codex-injector-runtime.mjs";
 import { readCodexQuotaStatus } from "./codex-rate-limits.mjs";
 import { createTaskboardSupervisor } from "./taskboard-supervisor.mjs";
@@ -358,7 +359,7 @@ function managedCodexUsesPort(record, port) {
   return record.command.includes(` --remote-debugging-port=${port} `);
 }
 
-function isManagedCodexRunning(record) {
+function isCodexProcessRunning(record) {
   const result = spawnSync(
     "/bin/ps",
     ["-ww", "-p", String(record.pid), "-o", "command="],
@@ -373,7 +374,7 @@ function isManagedCodexRunning(record) {
 async function launchCodexWithLaunchServices(appPath, port, shouldStop = () => false) {
   const existing = managedCodexProcess(appPath);
   if (existing && managedCodexUsesPort(existing, port)) return existing;
-  if (existing) await stopManagedCodex(existing);
+  if (existing) await stopCodexProcess(existing);
   if (shouldStop()) throw new Error("Managed Codex launch stopped");
   if (await isReachable(`http://127.0.0.1:${port}/json/version`)) {
     throw new Error(`Codex CDP port ${port} is already in use`);
@@ -414,8 +415,8 @@ async function launchCodexWithLaunchServices(appPath, port, shouldStop = () => f
   throw new Error("LaunchServices did not start the managed Codex process");
 }
 
-async function stopManagedCodex(record) {
-  if (!isManagedCodexRunning(record)) return;
+async function stopCodexProcess(record) {
+  if (!isCodexProcessRunning(record)) return;
   try {
     process.kill(record.pid, "SIGTERM");
   } catch (error) {
@@ -424,10 +425,10 @@ async function stopManagedCodex(record) {
   }
   const deadline = Date.now() + 3_000;
   while (Date.now() < deadline) {
-    if (!isManagedCodexRunning(record)) return;
+    if (!isCodexProcessRunning(record)) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  if (!isManagedCodexRunning(record)) return;
+  if (!isCodexProcessRunning(record)) return;
   try {
     process.kill(record.pid, "SIGKILL");
   } catch (error) {
@@ -435,11 +436,11 @@ async function stopManagedCodex(record) {
   }
   const killDeadline = Date.now() + 1_000;
   while (Date.now() < killDeadline) {
-    if (!isManagedCodexRunning(record)) return;
+    if (!isCodexProcessRunning(record)) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  if (isManagedCodexRunning(record)) {
-    throw new Error("Unable to stop the managed Codex process");
+  if (isCodexProcessRunning(record)) {
+    throw new Error("Unable to stop the Codex process");
   }
 }
 
@@ -2115,6 +2116,7 @@ async function main() {
   let runtimePublishPromise = null;
   const injectedTargets = new Map();
   let idleAfterNormalExit = false;
+  let reopenTaskboardAfterCodexRestart = options.open;
   let openRequestGeneration = options.open ? 1 : 0;
   let openedRequestGeneration = 0;
   const hasOpenPending = () => openedRequestGeneration < openRequestGeneration;
@@ -2144,6 +2146,7 @@ async function main() {
           });
         });
         openedRequestGeneration = Math.max(openedRequestGeneration, generation);
+        reopenTaskboardAfterCodexRestart = true;
         console.log(JSON.stringify({ openedTaskboardInExistingCodex: true }));
         return true;
       }
@@ -2162,6 +2165,7 @@ async function main() {
       await connection.send("Page.bringToFront");
       activateCodexApp(codexAppPid);
       openedRequestGeneration = Math.max(openedRequestGeneration, generation);
+      reopenTaskboardAfterCodexRestart = true;
       return true;
     } catch (error) {
       console.error(`Waiting to open Taskboard: ${error.message}`);
@@ -2241,6 +2245,7 @@ async function main() {
       if (runningCodex.length > 0) {
         if (debuggingCodexFound) return false;
         nativeCodexBrowser = true;
+        codexAppPid = runningCodex[0]?.pid ?? null;
         return false;
       }
     }
@@ -2289,6 +2294,26 @@ async function main() {
     return !stopping;
   };
 
+  const tryReattachAfterCodexRestart = async () => {
+    if (options.cdpPipe) return startManagedCodex();
+    const runningCodex = codexAppProcesses(options.appPath).map((record) => ({
+      ...record,
+      debuggingPort: codexProcessDebuggingPort(record),
+    }));
+    const action = selectCodexRecoveryAction({
+      runningProcesses: runningCodex,
+      allowRelaunchWithoutDebugging: options.launch,
+    });
+    if (action.action === "wait" || action.action === "wait-for-debugging") return false;
+    if (action.action === "ambiguous") {
+      throw new Error("Multiple Codex processes are running; Taskboard reattach is paused");
+    }
+    if (action.action === "relaunch") {
+      await stopCodexProcess(action.process);
+    }
+    return startManagedCodex();
+  };
+
   let cleanupPromise = null;
   const cleanup = () => {
     if (cleanupPromise) return cleanupPromise;
@@ -2330,7 +2355,7 @@ async function main() {
       }
       codexProcess = null;
       managedCodex = null;
-      if (launchedManagedCodex) await stopManagedCodex(launchedManagedCodex);
+      if (launchedManagedCodex) await stopCodexProcess(launchedManagedCodex);
       if (
         launchedCodex
         && launchedCodex.exitCode === null
@@ -2463,11 +2488,15 @@ async function main() {
         } catch (_) {}
       }
       if (nativeCodexBrowser) {
-        if (codexAppProcesses(options.appPath).length === 0) {
+        const runningCodex = codexAppProcesses(options.appPath);
+        if (
+          runningCodex.length === 0
+          || (codexAppPid !== null && !runningCodex.some((record) => record.pid === codexAppPid))
+        ) {
           nativeCodexBrowser = false;
           idleAfterNormalExit = true;
           console.error(
-            "Waiting for Codex after exit; open Codex Taskboard again to restart it.",
+            "Codex restarted; waiting to reattach the Taskboard sidebar.",
           );
           continue;
         }
@@ -2475,15 +2504,12 @@ async function main() {
         continue;
       }
       if (idleAfterNormalExit) {
-        if (!hasOpenPending()) continue;
         try {
-          if (!(await startManagedCodex())) {
-            if (nativeCodexBrowser) await requestTaskboardOpen();
-            continue;
-          }
+          if (!(await tryReattachAfterCodexRestart())) continue;
           idleAfterNormalExit = false;
+          if (reopenTaskboardAfterCodexRestart) openRequestGeneration += 1;
         } catch (restartError) {
-          console.error(`Waiting to restart Codex: ${restartError.message}`);
+          console.error(`Waiting to reattach Taskboard after Codex restart: ${restartError.message}`);
           continue;
         }
       }
@@ -2531,7 +2557,7 @@ async function main() {
             codexProcess = null;
             idleAfterNormalExit = true;
             console.error(
-              "Waiting for Codex after normal exit; open Codex Taskboard again to restart it.",
+              "Waiting for Codex after normal exit; the launcher will reattach when Codex is available.",
             );
             continue;
           }
@@ -2561,7 +2587,7 @@ async function main() {
             if (exitCode === 0) {
               idleAfterNormalExit = true;
               console.error(
-                "Waiting for Codex after normal exit; open Codex Taskboard again to restart it.",
+                "Waiting for Codex after normal exit; the launcher will reattach when Codex is available.",
               );
               continue;
             }
@@ -2578,7 +2604,7 @@ async function main() {
           codexAppPid = null;
           idleAfterNormalExit = true;
           console.error(
-            "Waiting for Codex after exit; open Codex Taskboard again to restart it.",
+            "Waiting for Codex after exit; the launcher will reattach when Codex is available.",
           );
           continue;
         }

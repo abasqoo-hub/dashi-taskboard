@@ -195,6 +195,26 @@ export function findResidentInjectorPids({
   return residents;
 }
 
+export function selectCodexRecoveryAction({
+  runningProcesses,
+  allowRelaunchWithoutDebugging = false,
+}) {
+  if (!Array.isArray(runningProcesses) || runningProcesses.length === 0) {
+    return { action: "wait", process: null };
+  }
+  if (runningProcesses.length !== 1) {
+    return { action: "ambiguous", process: null };
+  }
+  const [process] = runningProcesses;
+  if (Number.isInteger(process?.debuggingPort)) {
+    return { action: "attach", process };
+  }
+  return {
+    action: allowRelaunchWithoutDebugging ? "relaunch" : "wait-for-debugging",
+    process,
+  };
+}
+
 export async function restartResidentInjector(port, handlers) {
   const previousPids = handlers.findResidents(port);
   if (previousPids.length === 0) return { previousPids: [], pid: null, restarted: false };

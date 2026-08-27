@@ -6,6 +6,7 @@ import {
   handleHostBindingPayload,
   reconcileInjectionRuntime,
   restartResidentInjector,
+  selectCodexRecoveryAction,
 } from "../scripts/codex-injector-runtime.mjs";
 
 const currentAutomationRequest = {
@@ -237,6 +238,47 @@ test("resident discovery accepts this repository's absolute and relative launch 
     defaultPort: 9229,
     cwdForPid: (pid) => cwdByPid.get(pid) ?? null,
   }), [102, 105]);
+});
+
+test("cold-start recovery waits, attaches one recreated Codex, or relaunches it with debugging", () => {
+  assert.deepEqual(selectCodexRecoveryAction({ runningProcesses: [] }), {
+    action: "wait",
+    process: null,
+  });
+  const recreated = {
+    pid: 9012,
+    command: "/Applications/Codex.app/Contents/MacOS/Codex --remote-debugging-port=9477",
+    debuggingPort: 9477,
+  };
+  assert.deepEqual(selectCodexRecoveryAction({ runningProcesses: [recreated] }), {
+    action: "attach",
+    process: recreated,
+  });
+  const relaunchedWithoutDebugging = {
+    pid: 9013,
+    command: "/Applications/Codex.app/Contents/MacOS/Codex",
+    debuggingPort: null,
+  };
+  assert.deepEqual(selectCodexRecoveryAction({
+    runningProcesses: [relaunchedWithoutDebugging],
+    allowRelaunchWithoutDebugging: true,
+  }), {
+    action: "relaunch",
+    process: relaunchedWithoutDebugging,
+  });
+  assert.deepEqual(selectCodexRecoveryAction({
+    runningProcesses: [relaunchedWithoutDebugging],
+  }), {
+    action: "wait-for-debugging",
+    process: relaunchedWithoutDebugging,
+  });
+  assert.deepEqual(selectCodexRecoveryAction({
+    runningProcesses: [recreated, relaunchedWithoutDebugging],
+    allowRelaunchWithoutDebugging: true,
+  }), {
+    action: "ambiguous",
+    process: null,
+  });
 });
 
 test("refresh stops every stale resident before starting one token-verified replacement", async () => {
